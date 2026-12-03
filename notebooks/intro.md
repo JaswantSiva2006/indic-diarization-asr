@@ -8,7 +8,7 @@ End-to-end, reproducible pipeline for the diarization benchmarking & enhancement
 3. **ASR on diarized segments** – IndicConformer-600M (open, 22 Indic languages), Whisper-large-v3 (generic multilingual),
    Sarvam Saaras v4 (API; language-stratified subset because of API credit). cpWER, WDER (+ WER, cpCER).
 4. **Improved pipeline** – diarization fusion + window-level ASR + forced alignment + word-level speaker attribution
-   + two-stage language ID. Same metrics, per model and per video.
+   (a two-stage language-ID re-ranker was also tried and rejected — see the writeup). Same metrics, per model and per video.
 
 The reference labels are used **only** for scoring (and for an explicitly labelled oracle-segmentation analysis).
 

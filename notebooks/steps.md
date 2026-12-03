@@ -30,7 +30,15 @@ if RUN_FULL:
     # DiariZen and Nemotron need their own environments (torch 2.1 / NeMo): see run_extra_envs.sh
     !bash src/run_extra_envs.sh {WORK}/audio {WORK}/rttm
 else:
-    !wget -q -O outputs.zip "{PRECOMPUTED_URL}" && unzip -q -o outputs.zip -d {WORK}
+    # outputs.zip = every RTTM, transcript JSON and lid.json we produced (Drive link or a manual upload)
+    import os, gdown
+    if not os.path.exists("outputs.zip"):
+        try:
+            gdown.download(PRECOMPUTED_URL, "outputs.zip", quiet=False, fuzzy=True)
+        except Exception as e:
+            print("download failed:", e, "-> upload outputs.zip with the file browser on the left, then re-run")
+    !unzip -q -o outputs.zip -d {WORK}
+    !ls {WORK} {WORK}/rttm {WORK}/asr
 ```
 
 ## Step 3 — ASR on diarized segments (baseline)
@@ -39,9 +47,10 @@ Every diarized speaker segment (same-speaker pieces < 0.5 s apart merged, > 29.5
 Language comes from clip-level MMS-LID (the pipeline never sees the reference).
 
 ```python
+!python src/make_ref_rttm.py data/youtube_segments.csv {WORK}/rttm/oracle   # scoring / oracle analysis only
 if RUN_FULL:
-    BEST = "diarizen"
-    !python src/make_ref_rttm.py data/youtube_segments.csv {WORK}/rttm/oracle
+    BEST = "pyannote-community1"   # best single system when the ASR runs were launched (Nemotron finished later, 0.3 pp DER better)
+    !cd src && python run_lid.py {WORK}/audio {WORK}/lid.json   # clip-level MMS-LID-256
     for asr in ["indicconformer-rnnt", "whisper"]:
         !cd src && python run_asr.py --audio-dir {WORK}/audio --rttm-dir {WORK}/rttm/{BEST} --asr {asr} --out {WORK}/asr/{BEST}__{asr} --lid-cache {WORK}/lid.json
     # Sarvam Saaras v4 (paid API) on the language-stratified 21-clip subset
@@ -57,8 +66,10 @@ if RUN_FULL:
 
 ```python
 if RUN_FULL:
-    !cd src && python combine.py {WORK}/rttm/doverlap {WORK}/rttm/diarizen {WORK}/rttm/pyannote-community1 {WORK}/rttm/nemotron
-    !cd src && python pipeline_v2.py --audio-dir {WORK}/audio --rttm-dir {WORK}/rttm/doverlap --asr indicconformer-rnnt --out {WORK}/asr/v2__doverlap__indicconformer-rnnt --lid-cache {WORK}/lid.json
+    !cd src && python combine.py {WORK}/rttm/doverlap {WORK}/rttm/pyannote-community1 {WORK}/rttm/nemotron {WORK}/rttm/pyannote-3.1
+    for R in ["pyannote-community1", "doverlap"]:
+        !cd src && python pipeline_v2.py --audio-dir {WORK}/audio --rttm-dir {WORK}/rttm/{R} --asr indicconformer-rnnt --out {WORK}/asr/{R}__v2__indicconformer-rnnt --lid-cache {WORK}/lid.json
+    !cd src && python pipeline_v2.py --audio-dir {WORK}/audio --rttm-dir {WORK}/rttm/__V2RTTM__ --asr sarvam --only sarvam_subset.txt --out {WORK}/asr/__V2RTTM____v2__sarvam --lid-cache {WORK}/lid.json
 ```
 
 ## Evaluation
