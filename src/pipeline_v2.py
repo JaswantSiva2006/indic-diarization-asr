@@ -105,6 +105,7 @@ def main() -> None:
     ap.add_argument("--no-smooth", action="store_true")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--only", default=None, help="file with clip ids to process")
+    ap.add_argument("--shard", default="0/1", help="i/n: process every n-th clip starting at i")
     a = ap.parse_args()
     audio_dir, rttm_dir, out = Path(a.audio_dir), Path(a.rttm_dir), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -114,7 +115,7 @@ def main() -> None:
         kw = {"decoding": a.asr.split("-")[1]}
     asr = make_asr(a.asr, **kw)
     aligner = Aligner()
-    for i, p in enumerate([w for w in sorted(audio_dir.glob("*.wav")) if not a.only or w.stem in set(open(a.only).read().split())][: a.limit]):
+    for i, p in enumerate([w for w in sorted(audio_dir.glob("*.wav")) if not a.only or w.stem in set(open(a.only).read().split())][: a.limit][int(a.shard.split("/")[0])::int(a.shard.split("/")[1])]):
         uri = p.stem
         dst = out / f"{uri}.json"
         if dst.exists() or not (rttm_dir / f"{uri}.rttm").exists():

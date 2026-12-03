@@ -56,6 +56,7 @@ def main() -> None:
     ap.add_argument("--sarvam-model", default="saaras:v4")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--only", default=None, help="file with clip ids to process")
+    ap.add_argument("--shard", default="0/1", help="i/n: process every n-th clip starting at i")
     a = ap.parse_args()
     audio_dir, rttm_dir, out = Path(a.audio_dir), Path(a.rttm_dir), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -66,7 +67,7 @@ def main() -> None:
     if a.asr.startswith("indicconformer") and "-" in a.asr:
         kw = {"decoding": a.asr.split("-")[1]}
     asr = make_asr(a.asr, **kw)
-    wavs = [w for w in sorted(audio_dir.glob("*.wav")) if not a.only or w.stem in set(open(a.only).read().split())][: a.limit]
+    wavs = [w for w in sorted(audio_dir.glob("*.wav")) if not a.only or w.stem in set(open(a.only).read().split())][: a.limit][int(a.shard.split("/")[0])::int(a.shard.split("/")[1])]
     for i, p in enumerate(wavs):
         uri = p.stem
         dst = out / f"{uri}.json"
