@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 from collections import defaultdict
 from pathlib import Path
 
@@ -60,32 +61,48 @@ def score_diar(clips, rttm_dir: Path, name: str, backend: str = "frames"):
     return rows, agg.summary()
 
 
-def score_asr(clips, rttm_dir: Path, json_dir: Path, name: str, lex: LoanwordLexicon | None):
+def _score_asr_clip(job):
+    """Score one clip (top-level so it can run in a worker process)."""
+    c, rttm_dir, json_dir, name, lex = job
+    jf = json_dir / f"{c.clip_id}.json"
+    if not jf.exists():
+        return None
+    ref = reference(c)
+    f = rttm_dir / f"{c.clip_id}.rttm"
+    hyp_diar = read_rttm(f) if f.exists() else []
+    d = diarization_scores([(s, e, spk) for s, e, spk, _ in ref], hyp_diar, uem_end=c.duration)
+    hyp = json.load(open(jf, encoding="utf-8"))
+    rw = segments_to_words([(s, e, spk, ref_native(t)) for s, e, spk, t in ref])
+    if hyp.get("words"):  # exact word times available (aligned pipeline)
+        hw = segments_to_words([(s, e, k, hyp_norm(w, c.script, lex)) for s, e, k, w in hyp["words"]])
+    else:
+        hw = segments_to_words([(h["start"], h["end"], h["speaker"], hyp_norm(h["text"], c.script, lex))
+                                for h in hyp["segments"]])
+    cp = cpwer(rw, hw)
+    ww = wer_and_wder(rw, hw)
+    row = {"system": name, "clip_id": c.clip_id, "script": c.script, "lang": hyp.get("lang"),
+           "dur": round(c.duration, 2), "der": round(d["der"], 5), "jer": round(d["jer"], 5),
+           "total": round(d["total"], 3), "n_ref_spk": d["n_ref_spk"], "n_hyp_spk": d["n_hyp_spk"],
+           **{k: (round(v, 5) if isinstance(v, float) else v) for k, v in {**cp, **ww}.items() if k != "mapping"}}
+    return d, cp, ww, row
+
+
+def score_asr(clips, rttm_dir: Path, json_dir: Path, name: str, lex: LoanwordLexicon | None, workers: int = 1):
+    jobs = [(c, rttm_dir, json_dir, name, lex) for c in clips]
+    if workers > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=workers) as ex:
+            results = list(ex.map(_score_asr_clip, jobs, chunksize=1))
+    else:
+        results = [_score_asr_clip(j) for j in jobs]
     agg, rows = Agg(), []
-    for c in clips:
-        jf = json_dir / f"{c.clip_id}.json"
-        if not jf.exists():
+    for r in results:  # clip order preserved -> identical aggregates to the sequential loop
+        if r is None:
             continue
-        ref = reference(c)
-        f = rttm_dir / f"{c.clip_id}.rttm"
-        hyp_diar = read_rttm(f) if f.exists() else []
-        d = diarization_scores([(s, e, spk) for s, e, spk, _ in ref], hyp_diar, uem_end=c.duration)
+        d, cp, ww, row = r
         agg.add_diar(d)
-        hyp = json.load(open(jf, encoding="utf-8"))
-        rw = segments_to_words([(s, e, spk, ref_native(t)) for s, e, spk, t in ref])
-        if hyp.get("words"):  # exact word times available (aligned pipeline)
-            hw = segments_to_words([(s, e, k, hyp_norm(w, c.script, lex)) for s, e, k, w in hyp["words"]])
-        else:
-            hw = segments_to_words([(h["start"], h["end"], h["speaker"], hyp_norm(h["text"], c.script, lex))
-                                    for h in hyp["segments"]])
-        cp = cpwer(rw, hw)
-        ww = wer_and_wder(rw, hw)
         agg.add_asr(cp, ww)
-        cp.pop("mapping")
-        rows.append({"system": name, "clip_id": c.clip_id, "script": c.script, "lang": hyp.get("lang"),
-                     "dur": round(c.duration, 2), "der": round(d["der"], 5), "jer": round(d["jer"], 5),
-                     "total": round(d["total"], 3), "n_ref_spk": d["n_ref_spk"], "n_hyp_spk": d["n_hyp_spk"],
-                     **{k: (round(v, 5) if isinstance(v, float) else v) for k, v in {**cp, **ww}.items()}})
+        rows.append(row)
     return rows, agg.summary()
 
 
@@ -97,6 +114,7 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", default=None, help="restrict scoring to the clip ids listed in this file")
     ap.add_argument("--backend", default="frames", choices=["frames", "pyannote"])
+    ap.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1), help="parallel clip scoring")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -119,7 +137,7 @@ def main() -> None:
         name, dirs = spec.split("=", 1)
         rd, jd = dirs.split(",")
         for view, lx in (("norm", lex), ("raw", None)):
-            rows, s = score_asr(clips, Path(rd), Path(jd), name, lx)
+            rows, s = score_asr(clips, Path(rd), Path(jd), name, lx, a.workers)
             write_csv(rows, out / f"asr_{name}_{view}{tag}.csv")
             summ.append({"system": name, "kind": f"asr-{view}", "clips": len(rows), **s})
             print(f"{name:40s} {view:4s} n={len(rows)} " + " ".join(f"{k}={v:.4f}" for k, v in s.items()),
