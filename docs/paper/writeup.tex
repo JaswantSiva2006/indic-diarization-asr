@@ -1,0 +1,202 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,margin=0.8in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=1.2em}
+\setlength{\parskip}{0.3em}
+\setlength{\parindent}{0pt}
+\renewcommand{\arraystretch}{1.08}
+
+\title{\vspace{-1.6em}Speaker Diarization and Speaker-Attributed ASR\\on Multilingual Indic YouTube Audio}
+\author{Jaswant Siva}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\vspace{-1.5em}
+
+\begin{abstract}
+\noindent We benchmark four open speaker-diarization systems and three ASR systems on 99 multilingual Indic YouTube
+clips (12.26\,h, 10 languages, 2--8 speakers), and build an improved pipeline that combines four-system DOVER-Lap
+fusion, same-speaker pause bridging, language-ID re-ranking with CTC frame votes, and window-level ASR with
+forced-alignment word attribution. Against the best single-system baseline, DER drops from 25.80\% to 21.37\%
+(22.88\% vs.\ 27.05\% on a held-out test split), cpWER of IndicConformer from 46.13\% to 41.76\%, its WDER from
+9.98\% to 5.15\%, and cpWER of Sarvam Saaras v4 from 30.21\% to 25.20\%. Reference labels are used only for scoring.
+\end{abstract}
+
+\section{Data and evaluation protocol}
+The task provides 100 YouTube windows with speaker-attributed reference transcripts. One video is no longer
+available, so all results are on 99 clips. Each window is decoded directly from the stream to 16\,kHz mono WAV.
+The single tuned hyper-parameter of the improved pipeline was chosen on a fixed \emph{dev} split (39 clips, by hash
+of the clip id); the remaining 61 clips form a held-out \emph{test} split. Diarization is scored with DER and JER
+(collar 0, overlapped speech scored, Hungarian speaker mapping, cross-checked against \texttt{pyannote.metrics}) and
+speaker-count accuracy; JER follows DIHARD-II \cite{ryant2019}. Speaker-attributed ASR is scored with cpWER
+\cite{watanabe2020}, cpCER, WER and WDER \cite{shafey2019} over the full window.
+All metrics are corpus level (summed errors over summed reference). The paid Saaras v4 API is run on a
+language-stratified 21-clip subset (70\,min) to stay within the API credit.
+
+\section{Systems}
+\textbf{Diarization.} pyannote 3.1 and pyannote community-1 \cite{bredin2023,plaquet2023}, DiariZen with
+WavLM-large \cite{han2025}, and NVIDIA Nemotron-3 Sortformer \cite{park2024}; none is given the oracle speaker count.
+
+\textbf{ASR.} IndicConformer-600M \cite{javed2024} (open, 22 languages, RNNT), Whisper-large-v3 (generic
+multilingual) and Sarvam Saaras v4 (API). The language is predicted by MMS-LID-256 \cite{pratap2023}.
+
+\textbf{Baseline.} The diarization of the best single system at launch time (community-1) is cut into speaker
+segments (same-speaker pieces under 0.5\,s apart merged, segments over 29.5\,s split at the quietest 100\,ms), and
+each segment is transcribed independently. Overlapped regions are transcribed once per active speaker.
+
+\textbf{Improved pipeline.}
+\begin{enumerate}
+\item \emph{Fusion.} DOVER-Lap \cite{raj2021} combines Nemotron, community-1, DiariZen and pyannote 3.1.
+\item \emph{Pause bridging.} A gap of less than 3\,s between two segments of the same speaker is filled when no
+other speaker is active, because the references keep intra-turn pauses inside a turn. The gap was chosen on dev.
+\item \emph{Language ID.} MMS proposes its top-3 languages; IndicConformer decodes the speech greedily over the union
+of all language token sets, every non-blank frame votes for the language owning its arg-max token, and the
+candidate with most votes wins. Urdu never overrides MMS (see Section~\ref{sec:indic}).
+\item \emph{Window ASR and word attribution.} Speech is cut at pauses into windows of at most 10\,s
+(IndicConformer) or 25\,s (Saaras); speaker changes may fall inside a window. Words are timed by forced alignment
+(uroman \cite{hermjakob2018} + MMS-300m CTC), each word takes the speaker with the largest temporal overlap, single-word
+speaker flips are smoothed, and words are regrouped into turns \cite{bain2023}. Every word is transcribed and
+attributed exactly once.
+\end{enumerate}
+We report two improved IndicConformer systems: \textbf{(A)} segment ASR on the 3-system fusion with the final
+language ID, and \textbf{(B)} the full pipeline above.
+
+\section{Results}
+\begin{table}[h]
+\centering\small
+\caption{Diarization on 99 clips (\%). Lower is better except speaker-count accuracy.}
+\label{tab:diar}
+\begin{tabular}{lrrrrrr}
+\toprule
+System & DER & Miss & FA & Conf. & JER & Spk.\ acc. \\
+\midrule
+pyannote 3.1 & 26.27 & 10.61 & 5.68 & 9.98 & 37.77 & 71.7 \\
+pyannote community-1 (baseline) & 25.80 & 10.61 & 5.68 & 9.51 & 37.57 & 79.8 \\
+Nemotron-3 Sortformer & 25.53 & 11.59 & 4.56 & 9.37 & 36.26 & 79.8 \\
+DiariZen WavLM-large & 25.75 & 11.18 & 5.98 & 8.59 & 36.66 & 76.8 \\
+DOVER-Lap, 3 systems & 24.87 & 10.65 & 5.61 & 8.62 & 36.21 & 80.8 \\
+DOVER-Lap, 4 systems & 23.45 & 10.04 & 4.93 & 8.49 & 34.59 & 77.8 \\
+3-system fusion + bridging & 22.47 & 6.58 & 6.82 & 9.07 & 33.98 & 80.8 \\
+\textbf{4-system fusion + bridging (improved)} & \textbf{21.37} & 6.59 & 5.95 & 8.83 & \textbf{32.59} & 77.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The improved diarization lowers DER by 4.43 points (17\% relative) and is better on 95 of 99 clips. On the held-out
+test split DER falls from 27.05\% to 22.88\% and JER from 38.52\% to 33.21\%. The 4-system fusion was preferred
+over the 3-system one on dev (18.66\% vs.\ 19.63\% DER), at a cost in speaker-count accuracy.
+
+\begin{table}[h]
+\centering\small
+\caption{Speaker-attributed ASR (\%), normalised scoring view. Top: 99 clips. Bottom: 21-clip Saaras subset.}
+\label{tab:asr}
+\begin{tabular}{lrrrrr}
+\toprule
+Diarization $\rightarrow$ ASR & DER & cpWER & cpCER & WER & WDER \\
+\midrule
+community-1 $\rightarrow$ IndicConformer, segments (baseline) & 25.80 & 46.13 & 30.26 & 44.12 & 9.98 \\
+community-1 $\rightarrow$ Whisper-large-v3, segments & 25.80 & 94.92 & 75.96 & 93.39 & 28.68 \\
+(A) 3-sys.\ fusion + bridging $\rightarrow$ IndicConformer, segments & 22.47 & \textbf{41.76} & \textbf{25.23} & \textbf{40.43} & 6.93 \\
+(B) 4-sys.\ fusion + bridging $\rightarrow$ IndicConformer, windows & \textbf{21.37} & 42.90 & 27.78 & 40.49 & \textbf{5.15} \\
+Reference turns $\rightarrow$ IndicConformer (oracle analysis) & 0.00 & 50.94 & 35.95 & 49.86 & 12.26 \\
+\midrule
+community-1 $\rightarrow$ IndicConformer, segments & 21.21 & 37.68 & 24.63 & 35.10 & 6.37 \\
+(A) IndicConformer & 17.34 & 35.52 & 21.91 & 33.87 & 4.91 \\
+community-1 $\rightarrow$ Saaras v4, segments (baseline) & 21.21 & 30.21 & 21.08 & 24.97 & 6.84 \\
+(B) 4-sys.\ fusion + bridging $\rightarrow$ Saaras v4, windows & \textbf{15.90} & \textbf{25.20} & \textbf{16.02} & \textbf{20.94} & \textbf{4.45} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On the held-out test split, (A) lowers IndicConformer cpWER from 45.75\% to 41.28\% and cpCER from 29.45\% to
+24.19\%, and (B) lowers WDER from 10.02\% to 4.83\%. (A) improves cpWER on 66 of 99 clips (worse on 12); (B)
+improves WDER on 76 of 99 clips (worse on 18). (A) was the dev choice by cpWER (42.64\% vs.\ 42.89\%), (B) by WDER.
+
+\begin{table}[h]
+\centering\small
+\caption{Ablation with IndicConformer on 99 clips (\%). Each row adds one change to the row above it.}
+\label{tab:abl}
+\begin{tabular}{lrrrr}
+\toprule
+Configuration & DER & cpWER & cpCER & WDER \\
+\midrule
+Baseline (community-1, segments, MMS language ID) & 25.80 & 46.13 & 30.26 & 9.98 \\
+25\,s windows + alignment on community-1 (rejected) & 25.80 & 56.39 & 44.81 & 8.34 \\
+3-sys.\ fusion, 10\,s windows + alignment + word attribution & 24.87 & 46.65 & 32.21 & 7.75 \\
+\quad + final language ID (7 clips re-decoded) & 24.87 & 43.48 & 28.37 & 5.83 \\
+\quad + pause bridging (words re-attributed) & 22.47 & 43.48 & 28.36 & 5.82 \\
+\quad + DiariZen in the fusion = (B) & 21.37 & 42.90 & 27.78 & 5.15 \\
+Alternative: fusion segments + final language ID = (A) & 22.47 & 41.76 & 25.23 & 6.93 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+\textbf{Fusion} beats every single diarizer and is the only change that lowers speaker confusion; adding DiariZen
+lowers DER but raises over-counting on two-speaker clips. \textbf{Pause bridging} is the largest diarization gain
+($-2.4$ DER on the fusion, entirely from missed speech): the references keep pauses inside turns and diarizers do not.
+A minimum-speaker-duration filter was rejected on dev. \textbf{Language ID} is the largest single ASR gain
+($-3.2$ cpWER from seven clips), because a wrong language makes the decoder write the wrong script.
+\textbf{Word-level attribution} halves WDER, since overlap is no longer transcribed twice and boundary words follow
+the diarization. \textbf{IndicConformer degrades on long inputs}: compared with its own segment output, it keeps
+0.94 of the words on windows up to 10\,s but about 0.7 on 15--25\,s windows (measured without references), hence
+the 10\,s limit. Window decoding still costs cpCER relative to segment decoding, which is the trade-off between (A)
+and (B); Saaras is stable on 25\,s windows and improves on every metric. \textbf{Whisper-large-v3} is far behind on
+every language (82--126\% WER per language), hallucinating, translating or writing the wrong script, so it was not
+carried forward. \textbf{Oracle segments are worse} than diarized ones for segment ASR (50.94\% vs.\ 46.13\% cpWER),
+because long, loose and overlapping reference turns are transcribed twice.
+
+\section{Indic-specific observations}
+\label{sec:indic}
+\begin{itemize}
+\item \emph{Language ID decides whole clips.} MMS-LID-256 labels 7 of 9 Odia clips as Gujarati or Assamese, and
+those clips score near 100\% WER. A first re-ranker based on summed CTC log-mass was biased towards languages with
+large token sets (81/99 correct) and was rejected; frame-level arg-max votes remove that bias. Spoken Hindi and Urdu
+are one acoustic continuum written in two scripts, so Urdu tokens win votes on Hindi speech (12 clips); Urdu is
+therefore never allowed to override MMS. This rule was added after inspecting that run. Final accuracy is 98/99
+(MMS alone: 92/99).
+\item \emph{Code-mixing and numerals.} References write loanwords and numbers as \emph{native(english)}. We score a
+raw view and a normalised view in which Latin or digit hypothesis tokens are mapped to native spellings through a
+per-script lexicon harvested from those pairs; the mapping is used for scoring only and is identical for all systems.
+\item \emph{Characters vs.\ words.} Dravidian languages are agglutinative, so cpCER is the fairer cross-language
+measure: system (A) reaches 17.6\% cpCER on Kannada at 41.8\% cpWER, the largest gap of any language. Odia moves
+from 97.8\% to 47.7\% cpWER through the language-ID fix alone.
+\item \emph{Script-aware alignment.} uroman romanisation lets a single MMS CTC aligner time words in all ten scripts.
+\item \emph{Unsupported languages.} Saaras cannot decode Nepali, so the one clip re-labelled Nepali keeps the MMS
+language for Saaras.
+\end{itemize}
+
+\section{Reference quality and limitations}
+Reference turns cover 93.7\% of the audio and include intra-turn pauses; every clip's last turn runs past the window
+end and is clipped. An automatic audit finds 3.8\,min of speech on which all diarizers agree but no reference speaker
+is active, and 1.4\,min of reference speech that is acoustically silent. Saaras covers only 21 clips because of API
+credit. Systems (A) and (B) trade cpCER for WDER; decoding IndicConformer per diarized segment and attributing its
+words by alignment should combine both. Each overlapped word is currently given to one speaker, so the second
+speaker's words in overlap are lost. Our plan for overlap is to detect it with the powerset segmentation model,
+separate those regions with speaker-conditioned extraction, transcribe each stream and attribute it by alignment,
+or alternatively to train target-speaker ASR on Indic conversational data. The dev split is too small to tune more
+than one hyper-parameter reliably.
+
+\begin{thebibliography}{99}
+\setlength{\itemsep}{0pt}\small
+\bibitem{bredin2023} H.~Bredin. pyannote.audio 2.1 speaker diarization pipeline: principle, benchmark, and recipe. \emph{Interspeech}, 2023.
+\bibitem{plaquet2023} A.~Plaquet and H.~Bredin. Powerset multi-class cross entropy loss for neural speaker diarization. \emph{Interspeech}, 2023.
+\bibitem{han2025} J.~Han et al. Leveraging self-supervised learning for speaker diarization (DiariZen). \emph{ICASSP}, 2025.
+\bibitem{park2024} T.~J.~Park et al. Sortformer: Seamless integration of speaker diarization and ASR by bridging timestamps and tokens. arXiv:2409.06656, 2024.
+\bibitem{raj2021} D.~Raj et al. DOVER-Lap: A method for combining overlap-aware diarization outputs. \emph{IEEE SLT}, 2021.
+\bibitem{bain2023} M.~Bain et al. WhisperX: Time-accurate speech transcription of long-form audio. \emph{Interspeech}, 2023.
+\bibitem{pratap2023} V.~Pratap et al. Scaling speech technology to 1,000+ languages. arXiv:2305.13516, 2023.
+\bibitem{hermjakob2018} U.~Hermjakob, J.~May and K.~Knight. Out-of-the-box universal romanization tool uroman. \emph{ACL Demos}, 2018.
+\bibitem{javed2024} T.~Javed et al. IndicVoices: Towards building an inclusive multilingual speech dataset for Indian languages. \emph{Findings of ACL}, 2024.
+\bibitem{shafey2019} L.~El~Shafey et al. Joint speech recognition and speaker diarization via sequence transduction. \emph{Interspeech}, 2019.
+\bibitem{watanabe2020} S.~Watanabe et al. CHiME-6 challenge: Tackling multispeaker speech recognition for unsegmented recordings. \emph{CHiME Workshop}, 2020.
+\bibitem{ryant2019} N.~Ryant et al. The second DIHARD diarization challenge: Dataset, task, and baselines. \emph{Interspeech}, 2019.
+\end{thebibliography}
+\end{document}
