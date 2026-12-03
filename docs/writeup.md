@@ -11,7 +11,7 @@ oracle analyses.
 |---|---|---|
 | audio | yt-dlp stream URL → ffmpeg HTTP seek → 16 kHz mono WAV | same |
 | diarization | best single system (of pyannote 3.1, pyannote community-1, DiariZen-WavLM, Nemotron-3 Sortformer) | __FUSION__ |
-| language ID | MMS-LID-256, clip level | MMS top-3 → IndicConformer CTC language-mass re-ranking |
+| language ID | MMS-LID-256, clip level | same (CTC re-ranking tried and rejected, §3) |
 | ASR unit | one request per diarized speaker segment | ≤ 25 s *speech windows* cut at pauses (speaker changes allowed inside) |
 | speaker attribution | segment label | forced word alignment (uroman + MMS-300m CTC) → each word takes the max-overlap speaker → single-word-flip smoothing |
 | overlap | overlapped region transcribed once per active speaker | each word attributed once (no duplicated words) |
@@ -27,7 +27,11 @@ __FINDINGS__
 * **Language ID is the silent killer for Odia.** MMS-LID-256 labels 7 of 9 Odia clips as Gujarati/Assamese. A
   language-conditioned ASR then decodes in the wrong script and the clip scores ~100 % WER regardless of
   diarization. Re-ranking MMS's top-3 by the IndicConformer CTC posterior mass of each language's token set
-  (one softmax over the union vocabulary, so the masses are directly comparable) __LID_RESULT__.
+  (one softmax over the union vocabulary) fixes 6 of the 7 Odia errors but breaks 12 correct clips
+  (Gujarati → Hindi/Marathi, Marathi → Kannada, Punjabi → Urdu): the summed log-mass is biased towards languages
+  with large, frequent token sets, so overall accuracy falls from 92/99 to 81/99. Any margin threshold that
+  repairs this would be tuned on the reference labels, so the pipeline keeps plain MMS-LID and this is reported
+  as a negative result. The Odia failure stays the largest single source of ASR error.
 * **Code-mixing and numerals.** References write English loanwords and numbers as `native(english)`
   (`कॉफी(coffee)`, `एक(1)`). Systems emit either form (Whisper and Saaras often output Latin `coffee` / `1`).
   Plain WER punishes a correct transcription; we report a *raw* view (native script only) and a *normalised*

@@ -31,5 +31,5 @@ for c in load_clips(sys.argv[1]):
     ok += gt == pr
     if gt != pr:
         conf[(gt, pr)] += 1
-        print("MISMATCH", c.clip_id, "ref", gt, "lid", pr, lid[c.clip_id]["top"])
+        print("MISMATCH", c.clip_id, "ref", gt, "lid", pr, lid[c.clip_id].get("top", lid[c.clip_id].get("scores", "")))
 print(f"LID accuracy {ok}/{len(lid)}", dict(conf))
