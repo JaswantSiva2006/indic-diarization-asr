@@ -122,12 +122,12 @@ if RUN_FULL:
 DER / JER (collar 0, overlap scored, Hungarian speaker mapping; cross-checked against `pyannote.metrics`),
 speaker-count accuracy, cpWER, cpCER, WDER and WER over the full clip window, corpus-level (summed errors /
 summed reference). `final_results.py` derives the improved runs (LID overlay + re-attribution to the bridged
-diarization), then scores everything on all clips, on the Saaras subset and on the held-out test split.
+diarization), scores every system once on all clips and derives the dev split, the held-out test split and the Saaras subset from the same per-clip scores (Saaras-only systems are scored on the subset).
 
 ```python
 !python scripts/final_results.py 2>&1 | grep -v "^+"
 from IPython.display import Markdown, display
-for tag in ["all", "subset", "test"]:
+for tag in ["all", "dev", "test", "subset"]:
     print(f"\n===== {tag} =====")
     for f in sorted(Path(f"{WORK}/final/{tag}").glob("summary_table*.md")):
         display(Markdown(f.read_text()))
@@ -136,7 +136,7 @@ for tag in ["all", "subset", "test"]:
 ```python
 # per-video baseline vs improved (every clip, every metric) and per-language breakdown
 import pandas as pd
-for f in sorted(Path(f"{WORK}/final/all").glob("per_video_wide*.csv")):
+for f in sorted(Path(f"{WORK}/final/all").glob("per_video_*.csv")):
     print(f.name); display(pd.read_csv(f).head(20))
 display(pd.read_csv(sorted(Path(f"{WORK}/final/all").glob("by_language*.csv"))[0]))
 ```

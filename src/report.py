@@ -2,7 +2,7 @@
 
 Writes into RESULTS_DIR:
   summary_table.md     corpus-level DER / JER / SpkAcc / cpWER / cpCER / WER / WDER per system
-  per_video_wide.csv   baseline vs improved per video, with deltas (if --pairs given)
+  per_video_B__vs__I.csvbaseline vs improved per video, with deltas (if --pairs given)
   by_language.csv      corpus-level metrics per language for every system
 Usage: python report.py RESULTS_DIR [--view norm] [--pairs BASE:IMPR ...] [--tag _subset]
 """

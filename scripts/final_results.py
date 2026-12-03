@@ -6,8 +6,8 @@ Inputs (results/):  rttm/<system>/            diarizer outputs (+ post-processed
                     asr/doverlap__v2lid__<asr>/ the clips whose language changed under the final LID, re-run
 Derived here:       asr/doverlap__v2L__<asr>/          = v2 run with the LID re-runs overlaid
                     asr/doverlap+bridge__v2L__<asr>/   = same words re-attributed to the bridged diarization
-Outputs:            results/final/{all,subset,test}/   evaluate.py CSVs + report.py tables
-Usage: python scripts/final_results.py
+Outputs:            results/final/{all,dev,test,subset}/   evaluate.py CSVs + report.py tables
+Usage: python scripts/final_results.py [--skip-all]   (--skip-all: reuse results/final/all scores)
 """
 import subprocess
 import sys
@@ -66,20 +66,47 @@ full = [n for n in asr_names if "sarvam" not in n and "doverlap__indicconformer-
         and not n.startswith("doverlap__segL")]
 subset_only = [n for n in asr_names if n not in full]
 
-for tag, only, names in [("all", None, full), ("subset", ROOT / "src" / "sarvam_subset.txt", asr_names),
-                         ("dev", ROOT / "data" / "split_dev.txt", full), ("test", ROOT / "data" / "split_test.txt", full)]:
-    out = R / "final" / tag
-    args = ["evaluate.py", "--csv", CSV, "--out", out, "--diar", *diar_args, "--asr", *map(asr_arg, names)]
-    if only:
-        args += ["--only", only]
-    run(*args)
-    pairs = []
-    for base, impr in [("pyannote-community1__indicconformer-rnnt", "doverlap+bridge__v2L__indicconformer-rnnt"),
-                       ("pyannote-community1__indicconformer-rnnt", "doverlap+bridge__segL__indicconformer-rnnt"),
-                       ("pyannote-community1__indicconformer-rnnt", "doverlap4+bridge__v2L__indicconformer-rnnt"),
-                       ("pyannote-community1__sarvam", "doverlap+bridge__v2L__sarvam"),
-                       ("pyannote-community1__sarvam", "doverlap4+bridge__v2L__sarvam")]:
-        if base in names and impr in names:
-            pairs.append(f"{base}:{impr}")
+PAIRS = [("pyannote-community1__indicconformer-rnnt", "doverlap+bridge__v2L__indicconformer-rnnt"),
+         ("pyannote-community1__indicconformer-rnnt", "doverlap+bridge__segL__indicconformer-rnnt"),
+         ("pyannote-community1__indicconformer-rnnt", "doverlap4+bridge__v2L__indicconformer-rnnt"),
+         ("pyannote-community1__sarvam", "doverlap+bridge__v2L__sarvam"),
+         ("pyannote-community1__sarvam", "doverlap4+bridge__v2L__sarvam")]
+
+
+def report(out, names):
+    pairs = [f"{b}:{i}" for b, i in PAIRS if b in names and i in names]
     run("report.py", out, *(["--pairs", *pairs] if pairs else []))
+
+
+def filter_csvs(src: Path, dst: Path, keep: set[str]):
+    """Per-clip CSVs restricted to a clip list (corpus metrics are recomputed from these by report.py)."""
+    import csv
+    dst.mkdir(parents=True, exist_ok=True)
+    for f in list(src.glob("diar_*.csv")) + list(src.glob("asr_*.csv")):
+        rows = [r for r in csv.DictReader(open(f, encoding="utf-8")) if r["clip_id"] in keep]
+        if rows:
+            with open(dst / f.name, "w", newline="", encoding="utf-8") as g:
+                w = csv.DictWriter(g, fieldnames=list(rows[0]))
+                w.writeheader()
+                w.writerows(rows)
+
+
+# 1) every system that covers all clips is scored once on all 99 clips
+ALL = R / "final" / "all"
+if "--skip-all" not in sys.argv:
+    run("evaluate.py", "--csv", CSV, "--out", ALL, "--diar", *diar_args, "--asr", *map(asr_arg, full))
+report(ALL, full)
+
+# 2) dev / test split and the Saaras subset are subsets of the same per-clip scores
+for tag, lst in [("dev", ROOT / "data" / "split_dev.txt"), ("test", ROOT / "data" / "split_test.txt"),
+                 ("subset", ROOT / "src" / "sarvam_subset.txt")]:
+    out = R / "final" / tag
+    filter_csvs(ALL, out, set(open(lst).read().split()))
+    names = full
+    if tag == "subset":  # systems that only exist on the subset (Saaras, fusion-only run)
+        run("evaluate.py", "--csv", CSV, "--out", out, "--only", lst, "--asr", *map(asr_arg, subset_only))
+        for f in out.glob(f"*_{lst.stem}.csv"):
+            f.replace(out / f.name.replace(f"_{lst.stem}.csv", ".csv"))
+        names = asr_names
+    report(out, names)
 print("done ->", R / "final")
