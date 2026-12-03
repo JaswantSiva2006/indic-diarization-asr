@@ -9,8 +9,16 @@ SR = 16000
 
 
 def load_wav(path: str | Path) -> np.ndarray:
-    import soundfile as sf
-    x, sr = sf.read(str(path), dtype="float32", always_2d=False)
+    try:
+        import soundfile as sf
+        x, sr = sf.read(str(path), dtype="float32", always_2d=False)
+    except ImportError:  # stdlib fallback for 16-bit PCM WAV
+        import wave
+        with wave.open(str(path)) as w:
+            sr, ch = w.getframerate(), w.getnchannels()
+            x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+            if ch > 1:
+                x = x.reshape(-1, ch)
     assert sr == SR, f"{path}: expected {SR} Hz, got {sr}"
     if x.ndim > 1:
         x = x.mean(axis=1)
