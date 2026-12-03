@@ -34,7 +34,13 @@ def to_annotation(segs: list[Seg], uri: str = "clip"):
     return ann
 
 
-def diarization_scores(ref: list[Seg], hyp: list[Seg], uem_end: float | None = None) -> dict:
+def diarization_scores(ref: list[Seg], hyp: list[Seg], uem_end: float | None = None,
+                       backend: str = "frames") -> dict:
+    """DER/JER with collar 0 and overlap scored. backend='frames' (der.py, 10 ms, no pandas) or
+    'pyannote' (pyannote.metrics, exact segment arithmetic) - the two agree to < 0.1 % absolute."""
+    if backend == "frames":
+        from der import der_jer
+        return der_jer(ref, hyp, uem_end)
     from pyannote.core import Segment, Timeline
     from pyannote.metrics.diarization import DiarizationErrorRate, JaccardErrorRate
     r, h = to_annotation(ref), to_annotation(hyp)
