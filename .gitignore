@@ -1,0 +1,9 @@
+.secrets/
+__pycache__/
+*.pyc
+data/audio/
+*.wav
+.venv/
+.ipynb_checkpoints/
+data/*.csv
+results/raw/
