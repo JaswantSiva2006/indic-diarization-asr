@@ -21,12 +21,14 @@ ISO3 = {"hi": "hin", "mr": "mar", "gu": "guj", "te": "tel", "ta": "tam", "kn": "
 
 
 class Aligner:
-    def __init__(self, model_id: str = "MahmoudAshraf/mms-300m-1130-forced-aligner", device: str = "cuda"):
+    def __init__(self, model_id: str = "MahmoudAshraf/mms-300m-1130-forced-aligner", device: str | None = None):
+        device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.dtype = torch.float16 if device == "cuda" else torch.float32
         import uroman
         from transformers import AutoTokenizer, Wav2Vec2ForCTC
         self.ur = uroman.Uroman()
         self.tok = AutoTokenizer.from_pretrained(model_id)
-        self.model = Wav2Vec2ForCTC.from_pretrained(model_id, torch_dtype=torch.float16).to(device).eval()
+        self.model = Wav2Vec2ForCTC.from_pretrained(model_id, torch_dtype=self.dtype).to(device).eval()
         self.device = device
         self.vocab = self.tok.get_vocab()
         self.blank = self.vocab.get("<blank>", self.vocab.get(self.tok.pad_token, 0))
@@ -42,7 +44,7 @@ class Aligner:
 
     @torch.no_grad()
     def emissions(self, x: np.ndarray) -> np.ndarray:
-        t = torch.from_numpy(x).to(self.device, torch.float16).unsqueeze(0)
+        t = torch.from_numpy(x).to(self.device, self.dtype).unsqueeze(0)
         t = (t - t.mean()) / (t.std() + 1e-5)
         return torch.log_softmax(self.model(t).logits[0].float(), -1).cpu().numpy()
 
