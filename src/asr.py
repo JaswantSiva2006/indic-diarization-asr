@@ -103,6 +103,27 @@ class IndicConformerASR:
         return tot
 
     @torch.no_grad()
+    def language_votes(self, wavs: list[np.ndarray]) -> dict[str, int]:
+        """Unconstrained greedy CTC over the union vocabulary: count, per language, the non-blank frames
+        whose arg-max token belongs to that language's token set. Unlike summed log-mass this is not
+        inflated by the size of a language's token set (each frame casts exactly one vote)."""
+        m = self.model
+        masks = {lg: np.asarray(mk, dtype=bool).reshape(-1) for lg, mk in m.language_masks.items()}
+        votes = {lg: 0 for lg in masks}
+        for w in wavs:
+            if len(w) < SR:
+                continue
+            enc, _ = m.encode(torch.from_numpy(np.ascontiguousarray(w)).float().unsqueeze(0))
+            lp = m.models["ctc_decoder"].run(["logprobs"], {"encoder_output": enc})[0][0]  # (T, V)
+            arg = np.asarray(lp).argmax(-1)
+            blank = np.bincount(arg).argmax()  # CTC blank dominates the frame-wise arg-max
+            for tok in arg[arg != blank]:
+                for lg, mk in masks.items():
+                    if tok < len(mk) and mk[tok]:
+                        votes[lg] += 1
+        return votes
+
+    @torch.no_grad()
     def transcribe(self, wavs: list[np.ndarray], lang: str) -> list[str]:
         out = []
         for w in wavs:
