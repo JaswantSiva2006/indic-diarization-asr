@@ -121,7 +121,7 @@ def _ctc_viterbi(em: np.ndarray, tokens: list[int], blank: int):
     s = end
     for t in range(T - 1, -1, -1):
         path[t] = s
-        s -= back[t, s]
+        s -= int(back[t, s])
     spans = []
     for k in range(len(tokens)):
         frames = np.nonzero(path == 2 * k + 1)[0]
