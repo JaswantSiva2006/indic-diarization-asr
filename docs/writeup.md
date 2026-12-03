@@ -1,65 +1,89 @@
 # Speaker diarization + ASR on multilingual Indic YouTube audio
 
-**Data.** 100 YouTube windows (12.3 h, 2–8 speakers, 9 scripts / 10 languages: Hindi, Marathi, Gujarati, Telugu,
-Tamil, Kannada, Odia, Bengali, Punjabi, Malayalam). One video (`GUVrL5ltiP4`) is no longer available, so all
-numbers are over 99 clips (12.26 h). Reference labels are used only for scoring and for clearly marked
-oracle analyses.
+**Data.** 100 YouTube windows (2–8 speakers, 10 languages in 9 scripts). One video (`GUVrL5ltiP4`) is no longer
+available, so every number is over **99 clips / 12.26 h** unless marked. Reference labels are used only for scoring
+(plus one clearly marked oracle-segment analysis). Hyper-parameters of the improved pipeline were chosen on a fixed
+**dev split** (39 clips, by hash of the clip id) and are also reported on the held-out **test split** (61 clips).
+Scoring: DER/JER with collar 0 and **overlap scored**; cpWER/WDER over the full window; corpus-level (summed errors /
+summed reference). Saaras v4 (paid API) runs on a language-stratified 21-clip subset (70 min) to stay within credit.
 
-## 1. Pipeline
+## 1. Pipeline: baseline → improved
 
 | stage | baseline | improved |
 |---|---|---|
-| audio | yt-dlp stream URL → ffmpeg HTTP seek → 16 kHz mono WAV | same |
-| diarization | best single system (of pyannote 3.1, pyannote community-1, DiariZen-WavLM, Nemotron-3 Sortformer) | __FUSION__ |
-| language ID | MMS-LID-256, clip level | same (CTC re-ranking tried and rejected, §3) |
-| ASR unit | one request per diarized speaker segment | ≤ 25 s *speech windows* cut at pauses (speaker changes allowed inside) |
-| speaker attribution | segment label | forced word alignment (uroman + MMS-300m CTC) → each word takes the max-overlap speaker → single-word-flip smoothing |
-| overlap | overlapped region transcribed once per active speaker | each word attributed once (no duplicated words) |
+| diarization | best single system at launch time: pyannote **community-1** | **DOVER-Lap** fusion (community-1 + Nemotron Sortformer + pyannote 3.1) → **same-speaker pause bridging** (gap < 3 s, no other speaker active; gap chosen on dev) |
+| language ID | MMS-LID-256, 8 × 10 s windows | MMS top-3 re-ranked by **IndicConformer CTC frame votes** (Urdu never overrides) |
+| ASR unit | one request per diarized speaker segment (≤ 29.5 s) | ≤ 25 s **speech windows** cut at pauses (speaker changes allowed inside) |
+| speaker attribution | segment label | **forced word alignment** (uroman + MMS-300m CTC) → word takes max-overlap speaker → 1-word-flip smoothing |
+| overlap | overlapped audio transcribed once per active speaker | each word transcribed and attributed once |
 
-__RESULTS_TABLE__
+## 2. Results
 
-## 2. What worked, what did not
+**Diarization (99 clips).**
+
+| system | DER | Miss | FA | Conf | JER | spk-count acc |
+|---|---|---|---|---|---|---|
+| pyannote 3.1 | 26.27 | 10.61 | 5.68 | 9.98 | 37.77 | 71.7 |
+| pyannote community-1 (baseline) | 25.80 | 10.61 | 5.68 | 9.51 | 37.57 | 79.8 |
+| Nemotron-3 Sortformer | 25.53 | 11.59 | 4.56 | 9.37 | 36.26 | 79.8 |
+| DiariZen WavLM *(22 clips only, see §5)* | 28.11 | 10.72 | 6.44 | 10.95 | 43.66 | 54.5 |
+| DOVER-Lap fusion | 24.87 | 10.65 | 5.61 | 8.62 | 36.21 | 80.8 |
+| **fusion + bridging (improved)** | **22.47** | 6.58 | 6.82 | 9.07 | **33.98** | **80.8** |
+
+On the 22 clips DiariZen finished it is behind Nemotron (24.7) and pyannote 3.1 (26.3). On the **held-out test split**
+the improved diarization gives 24.06 vs 27.05 DER (−2.99 abs, −11 % rel) and 35.15 vs 38.52 JER.
+
+**ASR on diarized segments.**
+
+__ASR_TABLE__
+
+__ABLATION__
+
+Per-video baseline-vs-improved tables (every metric, every clip) are in `results/final/*/per_video_wide*.csv`;
+per-language breakdowns in `by_language_*.csv`.
+
+## 3. What worked, what did not
 
 __FINDINGS__
 
-## 3. Indic-specific observations
+## 4. Indic-specific observations
 
-* **Language ID is the silent killer for Odia.** MMS-LID-256 labels 7 of 9 Odia clips as Gujarati/Assamese. A
-  language-conditioned ASR then decodes in the wrong script and the clip scores ~100 % WER regardless of
-  diarization. Re-ranking MMS's top-3 by the IndicConformer CTC posterior mass of each language's token set
-  (one softmax over the union vocabulary) fixes 6 of the 7 Odia errors but breaks 12 correct clips
-  (Gujarati → Hindi/Marathi, Marathi → Kannada, Punjabi → Urdu): the summed log-mass is biased towards languages
-  with large, frequent token sets, so overall accuracy falls from 92/99 to 81/99. Any margin threshold that
-  repairs this would be tuned on the reference labels, so the pipeline keeps plain MMS-LID and this is reported
-  as a negative result. The Odia failure stays the largest single source of ASR error.
-* **Code-mixing and numerals.** References write English loanwords and numbers as `native(english)`
-  (`कॉफी(coffee)`, `एक(1)`). Systems emit either form (Whisper and Saaras often output Latin `coffee` / `1`).
-  Plain WER punishes a correct transcription; we report a *raw* view (native script only) and a *normalised*
-  view where Latin/digit hypothesis tokens are mapped to native spellings with a per-script lexicon harvested
-  from the references' own `native(english)` pairs (250–1,833 entries per script) — scoring only, applied
-  identically to every system.
-* **cpCER alongside cpWER.** Agglutinative Dravidian languages (Tamil, Telugu, Kannada, Malayalam) have long words,
-  so one wrong suffix costs a whole word; character-level cpCER is the fairer comparison across languages.
-* __INDIC_MORE__
+* **Language ID decides the WER of whole clips.** MMS-LID-256 labels 7 of 9 Odia clips Gujarati/Assamese; a
+  language-conditioned decoder then writes the wrong script and those clips score 100 % WER (6.6 % of all reference
+  words). A first re-ranker (summed CTC log-mass of each language's token set) fixed Odia but *lowered* accuracy to
+  81/99 — the sum is biased towards languages with large token sets — and was rejected. Counting **frame-level
+  arg-max votes** of an unconstrained greedy CTC pass removes that bias: Odia 6/7 fixed. Its remaining failure is
+  structural: spoken Hindi/Urdu (and Punjabi) are one acoustic continuum with two scripts, so Urdu tokens win
+  votes on Hindi speech (12 clips). Urdu is therefore never allowed to override MMS (rule added after inspecting
+  that run — stated here for transparency). Final LID: **98/99** (MMS alone 92/99).
+* **Code-mixing and numerals.** References write loanwords and numbers as `native(english)` (`कॉफी(coffee)`,
+  `एक(1)`); Whisper and Saaras often output Latin `coffee` / `1`. We score a *raw* view and a *normalised* view in
+  which Latin/digit hypothesis tokens map to native spellings via a per-script lexicon harvested from the
+  references' own `native(english)` pairs — scoring only, identical for every system. All tables use the
+  normalised view; raw is in the CSVs.
+* **cpCER alongside cpWER.** Dravidian languages are agglutinative (one wrong suffix = one wrong word); cpCER is the
+  fairer cross-language comparison. __LANG_NOTE__
+* **Script-aware alignment.** uroman romanisation lets one MMS-300m CTC aligner time words in all 10 scripts.
 
-## 4. Reference-label quality
+## 5. Reference-label quality and caveats
 
-* Every clip's last reference turn runs past the window end (4.1 min in total) with its text truncated
-  mid-sentence; turns are clipped to the window and these words cannot be fully matched by any system.
-* Audit (no listening needed, `scripts/label_audit.py`): frames where the diarizers agree on speech and the
-  signal is energetic but no reference speaker is active total 3.8 min; reference "speech" that is acoustically
-  silent for ≥ 1 s runs totals 1.4 min. Reference turns cover 93.7 % of the audio and pauses inside a turn are
-  not cut out, so part of every system's "miss" is the reference's loose turn boundaries.
-* __LABEL_MORE__
+* Reference turns cover 93.7 % of the audio and keep intra-turn pauses; diarizers cut at every pause. This
+  convention mismatch is most of the baseline *Miss* — bridging same-speaker pauses (tuned on dev) recovers it.
+* Every clip's last reference turn runs past the window end (4.1 min total) with truncated text; turns are clipped.
+* Label audit (`scripts/label_audit.py`): 3.8 min where all diarizers agree on energetic speech but no reference
+  speaker is active; 1.4 min of reference "speech" that is acoustically silent for ≥ 1 s.
+* Oracle-segment ASR (IndicConformer on reference turns) is *worse* than on diarized segments (50.9 vs 46.1 cpWER):
+  long, loose reference turns and overlapping turns make the segment recipe transcribe overlap twice.
+* DiariZen's resume job never left the Kaggle GPU queue, so it is scored on the 22 clips it finished.
 
-## 5. Research this builds on
+## 6. Research this builds on
 
-pyannote.audio 3.1 / community-1 (Bredin 2023, Plaquet & Bredin 2023 – powerset segmentation, VBx) ·
-DiariZen (Han et al. 2025 – WavLM-Conformer EEND + VBx) · Sortformer / Nemotron (Park et al. 2024) ·
-DOVER-Lap (Raj et al. 2021) · WhisperX-style alignment-based word attribution (Bain et al. 2023) ·
-MMS + uroman forced alignment (Pratap et al. 2023) · IndicConformer (AI4Bharat, IndicVoices) ·
-WDER (Shafey et al. 2019) · cpWER (CHiME-6, Watanabe et al. 2020) · JER (DIHARD-II, Ryant et al. 2019).
+pyannote.audio 3.1 / community-1 (Bredin 2023; Plaquet & Bredin 2023 — powerset segmentation, VBx) · DiariZen
+(Han et al. 2025 — WavLM-Conformer EEND + VBx) · Sortformer / Nemotron (Park et al. 2024) · DOVER-Lap (Raj et al.
+2021) · WhisperX-style alignment-based word attribution (Bain et al. 2023) · MMS + uroman forced alignment (Pratap et
+al. 2023; Hermjakob et al. 2018) · IndicConformer (AI4Bharat, IndicVoices — Javed et al. 2024) · WDER (Shafey et al.
+2019) · cpWER (CHiME-6, Watanabe et al. 2020) · JER (DIHARD-II, Ryant et al. 2019).
 
-## 6. Limitations and next steps
+## 7. Limitations and next steps
 
 __LIMITS__

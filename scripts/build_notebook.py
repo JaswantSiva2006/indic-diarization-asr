@@ -8,9 +8,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 OUT = ROOT / "notebooks" / "diarization_asr_pipeline.ipynb"
-MODULES = ["data.py", "textnorm.py", "metrics.py", "audio.py", "extract_audio.py", "lid.py", "asr.py",
-           "diarize.py", "diarizen_run.py", "nemotron_run.py", "combine.py", "align.py", "run_asr.py",
-           "pipeline_v2.py", "make_ref_rttm.py", "evaluate.py", "report.py"]
+MODULES = ["data.py", "textnorm.py", "metrics.py", "der.py", "audio.py", "extract_audio.py", "lid.py", "asr.py",
+           "run_lid.py", "refine_lid.py", "lid_votes.py", "diarize.py", "diarizen_run.py", "nemotron_run.py",
+           "run_extra_envs.sh", "combine.py", "postproc.py", "align.py", "attribution.py", "run_asr.py",
+           "pipeline_v2.py", "reattribute.py", "make_ref_rttm.py", "evaluate.py", "report.py",
+           "sarvam_subset.txt"]
+SCRIPTS = ["split.py", "final_results.py", "lid_accuracy.py", "label_audit.py"]
 
 cells = []
 
@@ -28,24 +31,28 @@ md(open(ROOT / "notebooks" / "intro.md", encoding="utf-8").read())
 
 code(r'''
 # ---- configuration ---------------------------------------------------------------------------
-# RUN_FULL=True re-runs every model on all 100 clips (~6-8 GPU-hours on a T4, split across stages).
-# RUN_FULL=False downloads the RTTM / transcript outputs we produced and recomputes every metric
-# and table from them (a few minutes, CPU is enough).
+# RUN_FULL=True re-runs every model on all clips (~10 GPU-hours on a T4 in total, split across stages;
+#   we ran the stages as parallel Kaggle jobs - see kaggle/ in the repository).
+# RUN_FULL=False downloads every RTTM / transcript / LID output we produced (outputs.zip) and recomputes
+#   every metric and table from them (~10 minutes on CPU).
 RUN_FULL = False
 LIMIT = None            # e.g. 5 to smoke-test the full pipeline on 5 clips
-WORK = "/content/work"
-PRECOMPUTED_URL = "__PRECOMPUTED_URL__"   # outputs.zip in the submission Drive folder
+WORK = "/content/results"   # all outputs: rttm/<system>/, asr/<rttm>__<asr>/, lid_*.json, final/
+AUDIO = "/content/audio"
+PRECOMPUTED_URL = "__PRECOMPUTED_URL__"   # Drive link to outputs.zip (or upload outputs.zip to /content)
 import os; os.makedirs(WORK, exist_ok=True); os.chdir("/content")
 !nvidia-smi --query-gpu=name,memory.total --format=csv || true
 ''')
 
 code(r'''
 %%capture
-!apt-get -qq install -y ffmpeg > /dev/null
-import torch, torchaudio
-T = torch.__version__.split("+")[0]; TA = torchaudio.__version__.split("+")[0]
-!pip install -q "pyannote.audio>=4.1" "torch=={T}" "torchaudio=={TA}" pyannote.metrics dover-lap uroman rapidfuzz \
-    "yt-dlp[default]" deno gdown "onnxruntime-gpu[cuda,cudnn]" soundfile tabulate
+!pip install -q rapidfuzz gdown tabulate
+if RUN_FULL:
+    !apt-get -qq install -y ffmpeg > /dev/null
+    import torch, torchaudio
+    T = torch.__version__.split("+")[0]; TA = torchaudio.__version__.split("+")[0]
+    !pip install -q "pyannote.audio>=4.1" "torch=={T}" "torchaudio=={TA}" pyannote.metrics dover-lap uroman \
+        "yt-dlp[default]" deno "onnxruntime-gpu[cuda,cudnn]" soundfile
 ''')
 
 code(r'''
@@ -67,6 +74,9 @@ md("## Source code\nAll pipeline code lives in `src/` (written out below so the 
 for m in MODULES:
     body = (SRC / m).read_text(encoding="utf-8").lstrip("﻿")
     code(f"%%writefile src/{m}\n{body}")
+for m in SCRIPTS:
+    body = (ROOT / "scripts" / m).read_text(encoding="utf-8").lstrip("﻿")
+    code(f"%%writefile scripts/{m}\n{body}")
 code('import sys; sys.path.insert(0, "/content/src")')
 
 md(open(ROOT / "notebooks" / "steps.md", encoding="utf-8").read())
@@ -97,7 +107,7 @@ for c in final:
 nb["cells"] = final
 (ROOT / "src").mkdir(exist_ok=True)
 nb["cells"].insert(2, {"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [],
-                       "source": ["import os; os.makedirs('src', exist_ok=True)"]})
+                       "source": ["import os; os.makedirs('src', exist_ok=True); os.makedirs('scripts', exist_ok=True)"]})
 OUT.parent.mkdir(exist_ok=True)
 OUT.write_text(json.dumps(nb, indent=1, ensure_ascii=False), encoding="utf-8")
 print("wrote", OUT, len(final), "cells")

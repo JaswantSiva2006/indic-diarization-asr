@@ -1,0 +1,76 @@
+"""Assemble every reported system from the raw run outputs and score them (reference used for scoring only).
+
+Inputs (results/):  rttm/<system>/            diarizer outputs (+ post-processed '+bridge' variants)
+                    asr/<rttm>__<asr>/         baseline segment ASR (run_asr.py)
+                    asr/<rttm>__v2__<asr>/     improved pipeline (pipeline_v2.py), MMS-LID
+                    asr/doverlap__v2lid__<asr>/ the clips whose language changed under the final LID, re-run
+Derived here:       asr/doverlap__v2L__<asr>/          = v2 run with the LID re-runs overlaid
+                    asr/doverlap+bridge__v2L__<asr>/   = same words re-attributed to the bridged diarization
+Outputs:            results/final/{all,subset,test}/   evaluate.py CSVs + report.py tables
+Usage: python scripts/final_results.py
+"""
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+R = ROOT / "results"
+PY = sys.executable
+CSV = str(ROOT / "data" / "youtube_segments.csv")
+
+
+def run(*args):
+    print("+", " ".join(map(str, args)), flush=True)
+    subprocess.run([PY, *map(str, args)], check=True, cwd=ROOT / "src")
+
+
+def have(p: Path) -> bool:
+    return p.exists() and any(p.iterdir())
+
+
+# ---- derived runs ------------------------------------------------------------------------------
+for asr in ["indicconformer-rnnt", "sarvam"]:
+    v2, fix = R / "asr" / f"doverlap__v2__{asr}", R / "asr" / f"doverlap__v2lid__{asr}"
+    if have(v2):
+        ov = ["--overlay", fix] if have(fix) else []
+        run("reattribute.py", v2, R / "rttm" / "doverlap", R / "asr" / f"doverlap__v2L__{asr}", *ov)
+        run("reattribute.py", R / "asr" / f"doverlap__v2L__{asr}", R / "rttm" / "doverlap+bridge",
+            R / "asr" / f"doverlap+bridge__v2L__{asr}")
+
+# ---- system lists --------------------------------------------------------------------------------
+DIAR = ["pyannote-3.1", "pyannote-community1", "nemotron", "doverlap",
+        "pyannote-community1+bridge", "nemotron+bridge", "doverlap+bridge"]
+diar_args = [f"{d}={R / 'rttm' / d}" for d in DIAR if have(R / "rttm" / d)]
+
+
+def asr_arg(name):
+    rttm = name.split("__")[0]
+    rdir = ROOT / "data" / "rttm_oracle" if rttm == "oracle" else R / "rttm" / rttm
+    return f"{name}={rdir},{R / 'asr' / name}"
+
+
+asr_names = sorted(p.name for p in (R / "asr").iterdir() if p.is_dir() and have(p) and "__v2lid__" not in p.name)
+full = [n for n in asr_names if "sarvam" not in n and "doverlap__indicconformer-rnnt" != n]
+subset_only = [n for n in asr_names if n not in full]
+
+for tag, only, names in [("all", None, full), ("subset", ROOT / "src" / "sarvam_subset.txt", asr_names),
+                         ("test", ROOT / "data" / "split_test.txt", full)]:
+    out = R / "final" / tag
+    args = ["evaluate.py", "--csv", CSV, "--out", out, "--diar", *diar_args, "--asr", *map(asr_arg, names)]
+    if only:
+        args += ["--only", only]
+    run(*args)
+    pairs = []
+    for base, impr in [("pyannote-community1__indicconformer-rnnt", "doverlap+bridge__v2L__indicconformer-rnnt"),
+                       ("pyannote-community1__sarvam", "doverlap+bridge__v2L__sarvam")]:
+        if base in names and impr in names:
+            pairs.append(f"{base}:{impr}")
+    run("report.py", out, *(["--pairs", *pairs] if pairs else []))
+# DiariZen finished only 22 clips (the resume job never left the Kaggle queue): scored on those alone
+dz = R / "rttm" / "diarizen"
+if have(dz):
+    lst = R / "final" / "diarizen_clips.txt"
+    lst.write_text("\n".join(p.stem for p in dz.glob("*.rttm")))
+    run("evaluate.py", "--csv", CSV, "--out", R / "final" / "diarizen22", "--only", lst,
+        "--diar", f"diarizen={dz}", *diar_args)
+print("done ->", R / "final")
