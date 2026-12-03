@@ -36,6 +36,9 @@ for asr in ["indicconformer-rnnt", "sarvam"]:
         run("reattribute.py", v2, R / "rttm" / "doverlap", R / "asr" / f"doverlap__v2L__{asr}", *ov)
         run("reattribute.py", R / "asr" / f"doverlap__v2L__{asr}", R / "rttm" / "doverlap+bridge",
             R / "asr" / f"doverlap+bridge__v2L__{asr}")
+        if have(R / "rttm" / "doverlap4+bridge"):  # final diarization: 4-system fusion + bridging
+            run("reattribute.py", R / "asr" / f"doverlap__v2L__{asr}", R / "rttm" / "doverlap4+bridge",
+                R / "asr" / f"doverlap4+bridge__v2L__{asr}")
 
 # segment-level ASR on the fused diarization with the final LID: speakers come from the segments, so the
 # bridged diarization only changes the DER columns -> same transcripts, scored against doverlap+bridge
@@ -47,8 +50,8 @@ if have(seg):
     shutil.copytree(seg, dst)
 
 # ---- system lists --------------------------------------------------------------------------------
-DIAR = ["pyannote-3.1", "pyannote-community1", "nemotron", "doverlap",
-        "pyannote-community1+bridge", "nemotron+bridge", "doverlap+bridge"]
+DIAR = ["pyannote-3.1", "pyannote-community1", "nemotron", "diarizen", "doverlap", "doverlap4",
+        "pyannote-community1+bridge", "nemotron+bridge", "diarizen+bridge", "doverlap+bridge", "doverlap4+bridge"]
 diar_args = [f"{d}={R / 'rttm' / d}" for d in DIAR if have(R / "rttm" / d)]
 
 
@@ -73,15 +76,10 @@ for tag, only, names in [("all", None, full), ("subset", ROOT / "src" / "sarvam_
     pairs = []
     for base, impr in [("pyannote-community1__indicconformer-rnnt", "doverlap+bridge__v2L__indicconformer-rnnt"),
                        ("pyannote-community1__indicconformer-rnnt", "doverlap+bridge__segL__indicconformer-rnnt"),
-                       ("pyannote-community1__sarvam", "doverlap+bridge__v2L__sarvam")]:
+                       ("pyannote-community1__indicconformer-rnnt", "doverlap4+bridge__v2L__indicconformer-rnnt"),
+                       ("pyannote-community1__sarvam", "doverlap+bridge__v2L__sarvam"),
+                       ("pyannote-community1__sarvam", "doverlap4+bridge__v2L__sarvam")]:
         if base in names and impr in names:
             pairs.append(f"{base}:{impr}")
     run("report.py", out, *(["--pairs", *pairs] if pairs else []))
-# DiariZen finished only 22 clips (the resume job never left the Kaggle queue): scored on those alone
-dz = R / "rttm" / "diarizen"
-if have(dz):
-    lst = R / "final" / "diarizen_clips.txt"
-    lst.write_text("\n".join(p.stem for p in dz.glob("*.rttm")))
-    run("evaluate.py", "--csv", CSV, "--out", R / "final" / "diarizen22", "--only", lst,
-        "--diar", f"diarizen={dz}", *diar_args)
 print("done ->", R / "final")

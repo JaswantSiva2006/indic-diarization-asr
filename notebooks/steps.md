@@ -85,7 +85,9 @@ if RUN_FULL:
 ```
 
 ## Step 5 — Improved pipeline
-1. **DOVER-Lap** fusion of community-1, Nemotron and pyannote 3.1 (Hungarian label mapping, overlap-aware voting).
+1. **DOVER-Lap** fusion of the diarizers (Hungarian label mapping, overlap-aware voting). The ASR speech windows
+   come from the 3-system fusion (community-1 + Nemotron + pyannote 3.1); the final diarization adds DiariZen
+   (4-system fusion), and words are re-attributed to it from their aligned times.
 2. **Pause bridging**: gaps < 3 s between two segments of the same speaker are filled when nobody else speaks
    (the references keep intra-turn pauses inside a turn). The 3 s value was picked on the dev split.
 3. **Window-level ASR**: speech is cut only at pauses into windows (speaker changes allowed inside): ≤ 25 s for
@@ -98,8 +100,10 @@ if RUN_FULL:
 
 ```python
 if RUN_FULL:
+    # 3-system fusion (drove the ASR windows; DiariZen finished later) and the final 4-system fusion
     !cd src && python combine.py {WORK}/rttm/doverlap {WORK}/rttm/pyannote-community1 {WORK}/rttm/nemotron {WORK}/rttm/pyannote-3.1
-    for s in ["pyannote-community1", "nemotron", "pyannote-3.1", "doverlap"]:
+    !cd src && python combine.py {WORK}/rttm/doverlap4 {WORK}/rttm/nemotron {WORK}/rttm/pyannote-community1 {WORK}/rttm/diarizen {WORK}/rttm/pyannote-3.1
+    for s in ["pyannote-community1", "nemotron", "diarizen", "pyannote-3.1", "doverlap", "doverlap4"]:
         !cd src && python postproc.py {WORK}/rttm/{s} {WORK}/rttm/{s}+bridge --gap 3
     # ablation: 25 s windows + alignment on the baseline diarization (shows the IndicConformer long-input collapse)
     !cd src && python pipeline_v2.py --audio-dir {AUDIO} --rttm-dir {WORK}/rttm/{BEST} --asr indicconformer-rnnt --out {WORK}/asr/{BEST}__v2__indicconformer-rnnt --lid-cache {WORK}/lid_mms.json
