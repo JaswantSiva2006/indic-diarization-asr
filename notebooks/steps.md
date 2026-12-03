@@ -88,7 +88,8 @@ if RUN_FULL:
 1. **DOVER-Lap** fusion of community-1, Nemotron and pyannote 3.1 (Hungarian label mapping, overlap-aware voting).
 2. **Pause bridging**: gaps < 3 s between two segments of the same speaker are filled when nobody else speaks
    (the references keep intra-turn pauses inside a turn). The 3 s value was picked on the dev split.
-3. **Window-level ASR**: speech is cut only at pauses into ≤ 25 s windows (speaker changes allowed inside).
+3. **Window-level ASR**: speech is cut only at pauses into windows (speaker changes allowed inside): ≤ 25 s for
+   Saaras, ≤ 10 s for IndicConformer, whose output collapses on longer inputs.
 4. **Forced alignment** (uroman romanisation + MMS-300m CTC aligner) gives word timestamps in every script.
 5. **Word-level speaker attribution**: each word takes the speaker with the largest temporal overlap, isolated
    single-word flips are smoothed, words are regrouped into turns — each word is attributed exactly once.
@@ -100,13 +101,17 @@ if RUN_FULL:
     !cd src && python combine.py {WORK}/rttm/doverlap {WORK}/rttm/pyannote-community1 {WORK}/rttm/nemotron {WORK}/rttm/pyannote-3.1
     for s in ["pyannote-community1", "nemotron", "pyannote-3.1", "doverlap"]:
         !cd src && python postproc.py {WORK}/rttm/{s} {WORK}/rttm/{s}+bridge --gap 3
-    # ablation: windows + alignment on the baseline diarization
+    # ablation: 25 s windows + alignment on the baseline diarization (shows the IndicConformer long-input collapse)
     !cd src && python pipeline_v2.py --audio-dir {AUDIO} --rttm-dir {WORK}/rttm/{BEST} --asr indicconformer-rnnt --out {WORK}/asr/{BEST}__v2__indicconformer-rnnt --lid-cache {WORK}/lid_mms.json
     # fusion only (segment ASR on the fused diarization), Saaras subset
     !cd src && python run_asr.py --audio-dir {AUDIO} --rttm-dir {WORK}/rttm/doverlap --asr indicconformer-rnnt --only sarvam_subset.txt --out {WORK}/asr/doverlap__indicconformer-rnnt --lid-cache {WORK}/lid_mms.json
-    for asr, only in [("indicconformer-rnnt", ""), ("sarvam", "--only sarvam_subset.txt")]:
-        !cd src && python pipeline_v2.py --audio-dir {AUDIO} --rttm-dir {WORK}/rttm/doverlap --asr {asr} {only} --out {WORK}/asr/doverlap__v2__{asr} --lid-cache {WORK}/lid_mms.json
-        !cd src && python pipeline_v2.py --audio-dir {AUDIO} --rttm-dir {WORK}/rttm/doverlap --asr {asr} --only lid_changed.txt --out {WORK}/asr/doverlap__v2lid__{asr} --lid-cache {WORK}/lid_final.json
+    # window length per ASR: IndicConformer silently drops words on inputs > ~10 s (measured by comparing its
+    # window output with its own segment output - no reference involved), Saaras is fine with 25 s
+    for asr, only, win in [("indicconformer-rnnt", "", 10), ("sarvam", "--only sarvam_subset.txt", 25)]:
+        !cd src && python pipeline_v2.py --audio-dir {AUDIO} --rttm-dir {WORK}/rttm/doverlap --asr {asr} {only} --max-win {win} --out {WORK}/asr/doverlap__v2__{asr} --lid-cache {WORK}/lid_mms.json
+        !cd src && python pipeline_v2.py --audio-dir {AUDIO} --rttm-dir {WORK}/rttm/doverlap --asr {asr} --only lid_changed.txt --max-win {win} --out {WORK}/asr/doverlap__v2lid__{asr} --lid-cache {WORK}/lid_final.json
+    # segment-level ASR on the fused diarization with the final LID (the alternative improved IndicConformer system)
+    !cd src && python run_asr.py --audio-dir {AUDIO} --rttm-dir {WORK}/rttm/doverlap --asr indicconformer-rnnt --out {WORK}/asr/doverlap__segL__indicconformer-rnnt --lid-cache {WORK}/lid_final.json
 ```
 
 ## Step 6 — Evaluation and tables

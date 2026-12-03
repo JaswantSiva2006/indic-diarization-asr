@@ -37,6 +37,15 @@ for asr in ["indicconformer-rnnt", "sarvam"]:
         run("reattribute.py", R / "asr" / f"doverlap__v2L__{asr}", R / "rttm" / "doverlap+bridge",
             R / "asr" / f"doverlap+bridge__v2L__{asr}")
 
+# segment-level ASR on the fused diarization with the final LID: speakers come from the segments, so the
+# bridged diarization only changes the DER columns -> same transcripts, scored against doverlap+bridge
+seg = R / "asr" / "doverlap__segL__indicconformer-rnnt"
+if have(seg):
+    import shutil
+    dst = R / "asr" / "doverlap+bridge__segL__indicconformer-rnnt"
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(seg, dst)
+
 # ---- system lists --------------------------------------------------------------------------------
 DIAR = ["pyannote-3.1", "pyannote-community1", "nemotron", "doverlap",
         "pyannote-community1+bridge", "nemotron+bridge", "doverlap+bridge"]
@@ -50,11 +59,12 @@ def asr_arg(name):
 
 
 asr_names = sorted(p.name for p in (R / "asr").iterdir() if p.is_dir() and have(p) and "__v2lid__" not in p.name)
-full = [n for n in asr_names if "sarvam" not in n and "doverlap__indicconformer-rnnt" != n]
+full = [n for n in asr_names if "sarvam" not in n and "doverlap__indicconformer-rnnt" != n
+        and not n.startswith("doverlap__segL")]
 subset_only = [n for n in asr_names if n not in full]
 
 for tag, only, names in [("all", None, full), ("subset", ROOT / "src" / "sarvam_subset.txt", asr_names),
-                         ("test", ROOT / "data" / "split_test.txt", full)]:
+                         ("dev", ROOT / "data" / "split_dev.txt", full), ("test", ROOT / "data" / "split_test.txt", full)]:
     out = R / "final" / tag
     args = ["evaluate.py", "--csv", CSV, "--out", out, "--diar", *diar_args, "--asr", *map(asr_arg, names)]
     if only:
@@ -62,6 +72,7 @@ for tag, only, names in [("all", None, full), ("subset", ROOT / "src" / "sarvam_
     run(*args)
     pairs = []
     for base, impr in [("pyannote-community1__indicconformer-rnnt", "doverlap+bridge__v2L__indicconformer-rnnt"),
+                       ("pyannote-community1__indicconformer-rnnt", "doverlap+bridge__segL__indicconformer-rnnt"),
                        ("pyannote-community1__sarvam", "doverlap+bridge__v2L__sarvam")]:
         if base in names and impr in names:
             pairs.append(f"{base}:{impr}")
