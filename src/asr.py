@@ -64,11 +64,43 @@ class IndicConformerASR:
             ort.preload_dlls()
         except Exception as e:  # noqa: BLE001
             print("preload_dlls failed", repr(e)[:200])
-        self.model = AutoModel.from_pretrained(model_id, trust_remote_code=True)
+        # The repo's own from_pretrained() loads from the symlinked HF cache, which recent onnxruntime
+        # rejects for external-data ONNX files ("External data path escapes model directory").
+        # Download into a real directory and build the model class directly from it.
+        import json as _json
+        from huggingface_hub import snapshot_download
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+        loc = snapshot_download(model_id, local_dir=os.environ.get("INDICCONF_DIR", "/tmp/indicconformer"))
+        cfg = {k: v for k, v in _json.load(open(os.path.join(loc, "config.json"))).items() if k != "auto_map"}
+        cfg_cls = get_class_from_dynamic_module("model_onnx.IndicASRConfig", model_id)
+        mdl_cls = get_class_from_dynamic_module("model_onnx.IndicASRModel", model_id)
+        self.model = mdl_cls(cfg_cls(ts_folder=loc, **cfg))
         enc = getattr(self.model, "models", {}).get("encoder")
         print("IndicConformer encoder providers:", enc.get_providers() if enc is not None else None, flush=True)
         self.decoding = decoding
         self.name = f"indicconformer-600m-{decoding}"
+
+    @torch.no_grad()
+    def language_scores(self, wavs: list[np.ndarray], langs: list[str]) -> dict[str, float]:
+        """ASR-acoustic language score: the CTC head is one softmax over the union of all languages'
+        token sets; per frame, the log-probability mass falling on language L's tokens
+        (logsumexp over L's mask, blank shared by all) measures how well L explains the audio.
+        Summed over frames of a few speech windows."""
+        m = self.model
+        tot = {lg: 0.0 for lg in langs}
+        for w in wavs:
+            if len(w) < SR:
+                continue
+            enc, _ = m.encode(torch.from_numpy(np.ascontiguousarray(w)).float().unsqueeze(0))
+            lp = m.models["ctc_decoder"].run(["logprobs"], {"encoder_output": enc})[0][0]  # (T, V)
+            lp = torch.from_numpy(lp).log_softmax(-1)
+            for lg in langs:
+                if lg in m.language_masks:
+                    mask = torch.tensor(m.language_masks[lg])
+                    tot[lg] += float(torch.logsumexp(lp[:, mask], dim=-1).sum())
+                else:
+                    tot[lg] = -1e18
+        return tot
 
     @torch.no_grad()
     def transcribe(self, wavs: list[np.ndarray], lang: str) -> list[str]:
