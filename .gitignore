@@ -7,3 +7,5 @@ data/audio/
 .ipynb_checkpoints/
 data/*.csv
 results/raw/
+data/
+results/scratch/
