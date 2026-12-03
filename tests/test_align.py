@@ -30,6 +30,14 @@ em2[:, 0] = np.log(0.9)
 em2[1] = em2[5] = np.log([0.1, 0.9])
 assert _ctc_viterbi(em2, [1, 1], 0) == [(1, 1), (5, 5)]
 assert _fill([(0, 1), None, (2, 3)], 0, 3) == [(0, 1), (1, 2), (2, 3)]
+# long sequence (> 127 CTC states): the backtrace must not overflow the int8 pointer table
+n_tok = 100
+em3 = np.full((3 * n_tok, 3), np.log(0.05))
+em3[:, 0] = np.log(0.9)
+for k in range(n_tok):
+    em3[3 * k + 1] = np.log([0.05, 0.9, 0.05]) if k % 2 == 0 else np.log([0.05, 0.05, 0.9])
+sp = _ctc_viterbi(em3, [1 if k % 2 == 0 else 2 for k in range(n_tok)], 0)
+assert sp is not None and sp[-1] == (3 * (n_tok - 1) + 1,) * 2, sp[-1:]
 
 from pipeline_v2 import assign_speakers, smooth, speech_windows  # noqa: E402
 
